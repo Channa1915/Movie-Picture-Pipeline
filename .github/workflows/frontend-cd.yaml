@@ -1,0 +1,74 @@
+name: Frontend Continuous Deployment
+
+on:
+  workflow_run:
+    workflows:
+      - Frontend Continuous Integration
+    types:
+      - completed
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Build, Push and Deploy Frontend
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+
+    env:
+      AWS_REGION: us-east-1
+      ECR_REPOSITORY: frontend
+      EKS_CLUSTER: cluster
+      DEPLOYMENT_NAME: frontend
+      CONTAINER_NAME: frontend
+      BACKEND_URL: http://a7974feabae5f4484bee10c66a47905c-1404261603.us-east-1.elb.amazonaws.com
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-session-token: ${{ secrets.AWS_SESSION_TOKEN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push frontend image
+        working-directory: starter/frontend
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          docker build \
+            --build-arg REACT_APP_MOVIE_API_URL=$BACKEND_URL \
+            --tag $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }} \
+            --tag $ECR_REGISTRY/$ECR_REPOSITORY:latest \
+            .
+
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:${{ github.sha }}
+          docker push $ECR_REGISTRY/$ECR_REPOSITORY:latest
+
+      - name: Configure kubectl
+        run: |
+          aws eks update-kubeconfig \
+            --region $AWS_REGION \
+            --name $EKS_CLUSTER
+
+      - name: Deploy frontend to EKS
+        run: |
+          kubectl set image deployment/$DEPLOYMENT_NAME \
+            $CONTAINER_NAME=${{ steps.login-ecr.outputs.registry }}/$ECR_REPOSITORY:${{ github.sha }}
+
+          kubectl rollout status deployment/$DEPLOYMENT_NAME --timeout=5m
+
+      - name: Verify frontend deployment
+        run: |
+          kubectl get deployment $DEPLOYMENT_NAME
+          kubectl get pods -l app=$DEPLOYMENT_NAME -o wide
