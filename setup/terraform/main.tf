@@ -2,23 +2,32 @@
 # VPC Configuration
 ####################
 
-# Create a VPC
 resource "aws_vpc" "vpc" {
-  tags = {
-    "Name" = "udacity"
-  }
-
   cidr_block           = "10.0.0.0/16"
   enable_dns_support   = true
   enable_dns_hostnames = true
+
+  tags = {
+    Name = "udacity"
+  }
 }
 
-# Create an internet gateway
+########################
+# Internet Gateway
+########################
+
 resource "aws_internet_gateway" "igw" {
   vpc_id = aws_vpc.vpc.id
+
+  tags = {
+    Name = "udacity-igw"
+  }
 }
 
-# Create a public subnet
+########################
+# Public Subnet
+########################
+
 resource "aws_subnet" "public_subnet" {
   vpc_id                  = aws_vpc.vpc.id
   cidr_block              = "10.0.1.0/24"
@@ -30,7 +39,10 @@ resource "aws_subnet" "public_subnet" {
   }
 }
 
-# Create public route table
+########################
+# Public Route Table
+########################
+
 resource "aws_route_table" "public" {
   vpc_id = aws_vpc.vpc.id
 
@@ -44,13 +56,19 @@ resource "aws_route_table" "public" {
   }
 }
 
-# Associate public route table
+########################
+# Public Route Association
+########################
+
 resource "aws_route_table_association" "public" {
   subnet_id      = aws_subnet.public_subnet.id
   route_table_id = aws_route_table.public.id
 }
 
-# Create a private subnet
+########################
+# Private Subnet
+########################
+
 resource "aws_subnet" "private_subnet" {
   vpc_id            = aws_vpc.vpc.id
   availability_zone = "us-east-1${var.private_az}"
@@ -61,7 +79,10 @@ resource "aws_subnet" "private_subnet" {
   }
 }
 
-# Create private route table
+########################
+# Private Route Table
+########################
+
 resource "aws_route_table" "private" {
   vpc_id = aws_vpc.vpc.id
 
@@ -70,72 +91,92 @@ resource "aws_route_table" "private" {
   }
 }
 
-# Associate private route table
+########################
+# Private Route Association
+########################
+
 resource "aws_route_table_association" "private" {
   subnet_id      = aws_subnet.private_subnet.id
   route_table_id = aws_route_table.private.id
 }
 
-# Create EKS endpoint for private access
+########################
+# VPC Endpoints
+########################
+
+# EKS VPC Endpoint
 resource "aws_vpc_endpoint" "eks" {
-  count = var.enable_private == true ? 1 : 0
+  count = var.enable_private ? 1 : 0
 
   vpc_id            = aws_vpc.vpc.id
   service_name      = "com.amazonaws.us-east-1.eks"
   vpc_endpoint_type = "Interface"
 
   security_group_ids = [
-    aws_eks_cluster.main.vpc_config.0.cluster_security_group_id
+    aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
   ]
 
-  subnet_ids          = [aws_subnet.private_subnet.id]
+  subnet_ids = [
+    aws_subnet.private_subnet.id
+  ]
+
   private_dns_enabled = true
 }
 
-# Create EC2 endpoint for private access
+# EC2 VPC Endpoint
 resource "aws_vpc_endpoint" "ec2" {
-  count = var.enable_private == true ? 1 : 0
+  count = var.enable_private ? 1 : 0
 
   vpc_id            = aws_vpc.vpc.id
   service_name      = "com.amazonaws.us-east-1.ec2"
   vpc_endpoint_type = "Interface"
 
   security_group_ids = [
-    aws_eks_cluster.main.vpc_config.0.cluster_security_group_id
+    aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
+  ]
+
+  subnet_ids = [
+    aws_subnet.private_subnet.id
   ]
 
   private_dns_enabled = true
 }
 
-# Create ECR Docker endpoint
-resource "aws_vpc_endpoint" "ecr-dkr-endpoint" {
-  count = var.enable_private == true ? 1 : 0
+# ECR Docker VPC Endpoint
+resource "aws_vpc_endpoint" "ecr_dkr_endpoint" {
+  count = var.enable_private ? 1 : 0
 
   vpc_id            = aws_vpc.vpc.id
   service_name      = "com.amazonaws.us-east-1.ecr.dkr"
   vpc_endpoint_type = "Interface"
 
   security_group_ids = [
-    aws_eks_cluster.main.vpc_config.0.cluster_security_group_id
+    aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
   ]
 
-  subnet_ids          = [aws_subnet.private_subnet.id]
+  subnet_ids = [
+    aws_subnet.private_subnet.id
+  ]
+
   private_dns_enabled = true
 }
 
-# Create ECR API endpoint
-resource "aws_vpc_endpoint" "ecr-api-endpoint" {
-  count = var.enable_private == true ? 1 : 0
+# ECR API VPC Endpoint
+resource "aws_vpc_endpoint" "ecr_api_endpoint" {
+  count = var.enable_private ? 1 : 0
 
   vpc_id            = aws_vpc.vpc.id
   service_name      = "com.amazonaws.us-east-1.ecr.api"
   vpc_endpoint_type = "Interface"
 
   security_group_ids = [
-    aws_eks_cluster.main.vpc_config.0.cluster_security_group_id
+    aws_eks_cluster.main.vpc_config[0].cluster_security_group_id
   ]
 
-  subnet_ids          = [aws_subnet.private_subnet.id]
+  subnet_ids = [
+    aws_subnet.private_subnet.id
+  ]
+
   private_dns_enabled = true
 }
 
@@ -164,10 +205,9 @@ resource "aws_ecr_repository" "backend" {
 }
 
 ################
-# EKS Resources
+# EKS Cluster
 ################
 
-# Create an EKS cluster
 resource "aws_eks_cluster" "main" {
   name     = "cluster"
   version  = var.k8s_version
@@ -179,7 +219,7 @@ resource "aws_eks_cluster" "main" {
       aws_subnet.public_subnet.id
     ]
 
-    endpoint_public_access  = var.enable_private == true ? false : true
+    endpoint_public_access  = var.enable_private ? false : true
     endpoint_private_access = true
   }
 
@@ -189,7 +229,10 @@ resource "aws_eks_cluster" "main" {
   ]
 }
 
-# Create IAM role for EKS cluster
+########################
+# EKS Cluster IAM Role
+########################
+
 resource "aws_iam_role" "eks_cluster" {
   name = "eks_cluster_role"
 
@@ -198,9 +241,9 @@ resource "aws_iam_role" "eks_cluster" {
 
     Statement = [
       {
-        Action = "sts:AssumeRole"
-
         Effect = "Allow"
+
+        Action = "sts:AssumeRole"
 
         Principal = {
           Service = "eks.amazonaws.com"
@@ -210,94 +253,118 @@ resource "aws_iam_role" "eks_cluster" {
   })
 }
 
-# Attach EKS cluster policy
+########################
+# EKS Cluster Policy
+########################
+
 resource "aws_iam_role_policy_attachment" "eks_cluster" {
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
   role       = aws_iam_role.eks_cluster.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSClusterPolicy"
 }
 
-# Attach EKS service policy
+########################
+# EKS Service Policy
+########################
+
 resource "aws_iam_role_policy_attachment" "eks_service" {
-  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSServicePolicy"
   role       = aws_iam_role.eks_cluster.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonEKSServicePolicy"
 }
 
 ##################
 # EKS Node Group
 ##################
 
-# Track latest release for the selected Kubernetes version
-data "aws_ssm_parameter" "eks_ami_release_version" {
-  name = "/aws/service/eks/optimized-ami/${aws_eks_cluster.main.version}/amazon-linux-2/recommended/release_version"
-}
-
 resource "aws_eks_node_group" "main" {
   node_group_name = "udacity"
-  cluster_name    = aws_eks_cluster.main.name
-  version         = aws_eks_cluster.main.version
-  node_role_arn   = aws_iam_role.node_group.arn
+
+  cluster_name = aws_eks_cluster.main.name
+
+  version = aws_eks_cluster.main.version
+
+  node_role_arn = aws_iam_role.node_group.arn
+
+  # IMPORTANT:
+  # The Terraform AWS provider currently being used
+  # does not support AL2023_x86_64_STANDARD.
+  #
+  # Use Amazon Linux 2 with this provider.
+  ami_type = "AL2_x86_64"
 
   subnet_ids = [
-    var.enable_private == true
+    var.enable_private
     ? aws_subnet.private_subnet.id
     : aws_subnet.public_subnet.id
   ]
 
-  release_version = nonsensitive(
-    data.aws_ssm_parameter.eks_ami_release_version.value
-  )
+  instance_types = [
+    "t3.small"
+  ]
 
-  instance_types = ["t3.small"]
+  capacity_type = "ON_DEMAND"
+
+  disk_size = 20
 
   scaling_config {
     desired_size = 1
-    max_size     = 1
     min_size     = 1
+    max_size     = 1
   }
 
-  # Ensure IAM permissions are created before EKS node group handling
   depends_on = [
     aws_iam_role_policy_attachment.node_group_policy,
     aws_iam_role_policy_attachment.cni_policy,
-    aws_iam_role_policy_attachment.ecr_policy,
+    aws_iam_role_policy_attachment.ecr_policy
   ]
 
   lifecycle {
     ignore_changes = [
-      scaling_config.0.desired_size
+      scaling_config[0].desired_size
     ]
   }
 }
 
-################
-# IAM Configuration
-################
+########################
+# EKS Node IAM Role
+########################
 
-# IAM role for EKS node group
 resource "aws_iam_role" "node_group" {
-  name               = "udacity-node-group"
+  name = "udacity-node-group"
+
   assume_role_policy = data.aws_iam_policy_document.assume_role_policy.json
 }
 
-# EKS worker node policy
+########################
+# EKS Worker Node Policy
+########################
+
 resource "aws_iam_role_policy_attachment" "node_group_policy" {
   role       = aws_iam_role.node_group.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKSWorkerNodePolicy"
 }
 
-# EKS CNI policy
+########################
+# EKS CNI Policy
+########################
+
 resource "aws_iam_role_policy_attachment" "cni_policy" {
   role       = aws_iam_role.node_group.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEKS_CNI_Policy"
 }
 
-# ECR read-only policy
+########################
+# ECR Read Only Policy
+########################
+
 resource "aws_iam_role_policy_attachment" "ecr_policy" {
   role       = aws_iam_role.node_group.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonEC2ContainerRegistryReadOnly"
 }
 
-# EC2 assume-role policy
+########################
+# EC2 Assume Role Policy
+########################
+
 data "aws_iam_policy_document" "assume_role_policy" {
   statement {
     effect = "Allow"
@@ -320,7 +387,6 @@ data "aws_iam_policy_document" "assume_role_policy" {
 # CodeBuild Resources
 ######################
 
-# Create CodeBuild project
 resource "aws_codebuild_project" "codebuild" {
   name          = "udacity"
   description   = "Udacity CodeBuild project"
@@ -351,7 +417,10 @@ resource "aws_codebuild_project" "codebuild" {
   }
 }
 
-# Create CodeBuild role
+########################
+# CodeBuild IAM Role
+########################
+
 resource "aws_iam_role" "codebuild" {
   name = "codebuild-role"
 
@@ -372,38 +441,39 @@ resource "aws_iam_role" "codebuild" {
   })
 }
 
-# Attach CodeBuild policy
+########################
+# CodeBuild Admin Access
+########################
+
 resource "aws_iam_role_policy_attachment" "codebuild" {
-  policy_arn = "arn:aws:iam::aws:policy/AWSCodeBuildAdminAccess"
   role       = aws_iam_role.codebuild.name
+  policy_arn = "arn:aws:iam::aws:policy/AWSCodeBuildAdminAccess"
 }
 
-####################
+########################
 # GitHub Action User
-####################
+########################
 
-# Keep the GitHub Actions IAM user.
-# This user was already created successfully.
 resource "aws_iam_user" "github_action_user" {
   name = "github-action-user"
 }
 
-# IMPORTANT:
-# This resource is intentionally disabled because the current
-# AWS Academy "voclabs" role does not have iam:PutUserPolicy.
+############################################################
+# GitHub Action User Policy
 #
-# Previous error:
-# AccessDenied: iam:PutUserPolicy
-#
-# Do NOT uncomment this resource in the current environment.
+# Disabled because AWS Academy voclabs normally does not
+# permit iam:PutUserPolicy.
+############################################################
 
 # resource "aws_iam_user_policy" "github_action_user_permission" {
 #   user   = aws_iam_user.github_action_user.name
 #   policy = data.aws_iam_policy_document.github_policy.json
 # }
 
-# Keep the policy document for later use if your AWS environment
-# provides another supported way to attach permissions.
+########################
+# GitHub Policy Document
+########################
+
 data "aws_iam_policy_document" "github_policy" {
   statement {
     effect = "Allow"
