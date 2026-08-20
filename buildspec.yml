@@ -1,0 +1,41 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_DEFAULT_REGION: "us-east-1"
+    AWS_ACCOUNT_ID: "702839289842"
+    BACKEND_REPOSITORY: "backend"
+    FRONTEND_REPOSITORY: "frontend"
+
+phases:
+  pre_build:
+    commands:
+      - echo "Logging in to Amazon ECR..."
+      - aws --version
+      - docker --version
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+      - export BACKEND_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$BACKEND_REPOSITORY
+      - export FRONTEND_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$FRONTEND_REPOSITORY
+      - export IMAGE_TAG=$CODEBUILD_RESOLVED_SOURCE_VERSION
+      - echo "Backend URI: $BACKEND_URI"
+      - echo "Frontend URI: $FRONTEND_URI"
+
+  build:
+    commands:
+      - echo "Build started on $(date)"
+      - echo "Building backend image..."
+      - docker build -t $BACKEND_URI:latest ./starter/backend
+      - docker tag $BACKEND_URI:latest $BACKEND_URI:$IMAGE_TAG
+      - echo "Building frontend image..."
+      - docker build --build-arg REACT_APP_MOVIE_API_URL=$REACT_APP_MOVIE_API_URL -t $FRONTEND_URI:latest ./starter/frontend
+      - docker tag $FRONTEND_URI:latest $FRONTEND_URI:$IMAGE_TAG
+
+  post_build:
+    commands:
+      - echo "Pushing backend image..."
+      - docker push $BACKEND_URI:latest
+      - docker push $BACKEND_URI:$IMAGE_TAG
+      - echo "Pushing frontend image..."
+      - docker push $FRONTEND_URI:latest
+      - docker push $FRONTEND_URI:$IMAGE_TAG
+      - echo "Build completed on $(date)"
